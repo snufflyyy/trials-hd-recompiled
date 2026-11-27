@@ -240,13 +240,23 @@ if [[ -z "$EXE_PATH" || ! -x "$EXE_PATH" ]]; then
   exit 1
 fi
 
+# Translate the old renderer option for users upgrading from SDK v0.10.
+if [[ ${#GAME_ARGS[@]} -gt 0 ]]; then
+  for i in "${!GAME_ARGS[@]}"; do
+    case "${GAME_ARGS[$i]}" in
+      --gpu_plugin=xenos) GAME_ARGS[$i]=--gpu.driver=vulkan ;;
+      --gpu_plugin=*) GAME_ARGS[$i]="--gpu.driver=${GAME_ARGS[$i]#--gpu_plugin=}" ;;
+    esac
+  done
+fi
+
 # If --game_data_root was not passed, use the repo's assets/. Without it, the
 # game's first start shows the setup screen, which installs the game there
 # (rather than next to the binary in out/build, which --clean deletes).
 HAS_GAME_DATA_ROOT=0
 if [[ ${#GAME_ARGS[@]} -gt 0 ]]; then
   for arg in "${GAME_ARGS[@]}"; do
-    if [[ "$arg" == --game_data_root=* ]]; then
+    if [[ "$arg" == --game_data_root=* || "$arg" == --title.game_root=* ]]; then
       HAS_GAME_DATA_ROOT=1
       break
     fi

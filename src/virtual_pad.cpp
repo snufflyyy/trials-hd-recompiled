@@ -11,8 +11,8 @@
 
 #include <SDL3/SDL.h>
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
+#include "settings.h"
+#include <rex/logging/log_category.h>
 
 namespace trials_hd {
 
@@ -55,8 +55,8 @@ void Apply(SDL_Joystick* joystick, const std::string& line,
     std::istringstream args(line.substr(4));
     std::string cvar, cvar_value;
     if (args >> cvar >> cvar_value) {
-      rex::cvar::SetFlagByName(cvar, cvar_value);
-      REXLOG_INFO("Virtual pad: {} = {}", cvar, rex::cvar::GetFlagByName(cvar));
+      SetSettingText(cvar, cvar_value);
+      REXLOG_INFO("Virtual pad: {} = {}", cvar, GetSettingText(cvar));
     }
     return;
   }

@@ -1,7 +1,19 @@
-// trials_hd - ReXGlue Recompiled Project
-
-#include "generated/default/trials_hd_init.h"
+// trials_hd - Application entry point.
 
 #include "trials_hd_app.h"
 
-REX_DEFINE_APP(trials_hd, TrialsHdApp::Create)
+namespace {
+
+int TrialsHdMain(trials_hd::TrialsHdApp& app, const rex::CLIArgList& args) {
+  if (app.Init(args)) {
+    while (app.IsInstallerOpen() && app.RunFrame()) {}
+    if (!rex::app::IsShutdownRequested() && app.LaunchTitle()) {
+      app.Run();
+    }
+  }
+  return app.Shutdown();
+}
+
+}  // namespace
+
+REX_TITLE_APP_MAIN(trials_hd::TrialsHdApp, TrialsHdMain)

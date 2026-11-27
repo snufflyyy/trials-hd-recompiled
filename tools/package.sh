@@ -24,9 +24,18 @@ fi
 rm -rf "$out"
 mkdir -p "$out"
 cp "$build/trials_hd" "$out/"
-cp "$build"/*.so "$out/"
-if ls "$build/src/gpu_webgpu"/librexgpu-webgpu*.so >/dev/null 2>&1; then
-  cp -u "$build/src/gpu_webgpu"/librexgpu-webgpu*.so "$out/"
+# The SDK stages SDL under its SONAME (for example libSDL3.so.0), in
+# addition to unversioned plugin libraries. Ship both forms.
+shopt -s nullglob
+libraries=("$build"/*.so "$build"/*.so.*)
+if (( ${#libraries[@]} == 0 )); then
+  echo "no shared runtime libraries in $build" >&2
+  exit 1
+fi
+cp "${libraries[@]}" "$out/"
+webgpu_libraries=("$build/src/gpu_webgpu"/librexgpu-webgpu*.so)
+if (( ${#webgpu_libraries[@]} > 0 )); then
+  cp "${webgpu_libraries[@]}" "$out/"
 fi
 cat > "$out/README.txt" <<'EOF'
 Trials HD Recompiled - Linux x86-64

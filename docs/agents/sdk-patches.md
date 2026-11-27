@@ -1,5 +1,21 @@
 # The ReXGlue SDK and our patch
 
+## SDK v0.11 migration (2026-11-27)
+
+The native SDK pin is v0.11.0 (`ebac1cf`). `trials-hd-v011.patch` contains the
+current native port and is selected by SDK revision in `cmake/sdk_patches.cmake`.
+The original `trials-hd.patch` is retained for v0.10: its browser and WebGPU
+changes have not yet been migrated to v0.11. Do not replace or delete it until
+those paths have been ported and verified. On macOS the v0.11 patch disables
+SDK-wide `new`/`delete` forwarders because libc++ can free their header-prefixed
+allocations through the system allocator; installer tests reproduced this as an
+invalid free. The macOS ARM64 Vulkan-only release build and all nine CTest tests
+passed with this fix. An offscreen, silent Vulkan run reached the game and FPS
+unlock initialization; it was forcibly stopped after 15 seconds, so this does
+not verify clean shutdown or visuals. The browser and native WebGPU renderers still use the v0.10
+SDK API and are not ported. Native Vulkan is the default build; native WebGPU
+is disabled by default until that port is complete.
+
 ## Layout
 
 - `thirdparty/rexglue-sdk`: git submodule, pinned to upstream v0.10.0 (`c94f5eb`). It has

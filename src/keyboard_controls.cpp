@@ -3,8 +3,8 @@
 #include <algorithm>
 #include <string>
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
+#include "settings.h"
+#include <rex/logging/log_category.h>
 
 namespace trials_hd {
 
@@ -42,24 +42,22 @@ const KeyboardBinding kKeyboardBindings[] = {
 const size_t kKeyboardBindingCount = std::size(kKeyboardBindings);
 
 void ApplyKeyboardDefaults() {
-  auto set_default = [](std::string_view name, std::string_view value) {
-    const std::string flag(name);
-    if (rex::cvar::GetFlagSource(flag) == rex::cvar::Source::kDefault) {
-      rex::cvar::SetFlagByName(flag, std::string(value));
+  auto* registry = GetSettingsRegistry();
+  auto set_default = [&](std::string_view name, std::string_view value) {
+    if (registry) {
+      (void)registry->SetText(rex::SettingLayer::kTitle, name, value);
     }
   };
-  set_default("mnk_mode", "true");
+  set_default("hid.mnk_mode", "true");
   for (const KeyboardBinding& binding : kKeyboardBindings) {
     set_default(binding.cvar, binding.keys);
   }
-  REXLOG_INFO("Keyboard controls: {}", rex::cvar::GetFlagByName("mnk_mode") == "true"
-                                           ? "on"
-                                           : "off");
+  REXLOG_INFO("Keyboard controls: {}", GetSettingBool("hid.mnk_mode") ? "on" : "off");
 }
 
 std::vector<std::string> GetBindingKeys(std::string_view cvar) {
   std::vector<std::string> keys;
-  const std::string value = rex::cvar::GetFlagByName(std::string(cvar));
+  const std::string value = GetSettingText(cvar);
   size_t start = 0;
   while (start <= value.size()) {
     size_t end = value.find(',', start);
@@ -67,10 +65,13 @@ std::vector<std::string> GetBindingKeys(std::string_view cvar) {
       end = value.size();
     }
     std::string key = value.substr(start, end - start);
-    key.erase(0, key.find_first_not_of(' '));
-    key.erase(key.find_last_not_of(' ') + 1);
-    if (!key.empty()) {
-      keys.push_back(std::move(key));
+    size_t first = key.find_first_not_of(' ');
+    if (first != std::string::npos) {
+      key.erase(0, first);
+      key.erase(key.find_last_not_of(' ') + 1);
+      if (!key.empty()) {
+        keys.push_back(std::move(key));
+      }
     }
     start = end + 1;
   }
@@ -91,12 +92,12 @@ void SetBindingKey(std::string_view cvar, size_t slot, std::string_view key) {
   for (const std::string& k : updated) {
     value += (value.empty() ? "" : ",") + k;
   }
-  rex::cvar::SetFlagByName(std::string(cvar), value);
+  SetSettingText(cvar, value);
 }
 
 void ResetKeyboardBindings() {
   for (const KeyboardBinding& binding : kKeyboardBindings) {
-    rex::cvar::SetFlagByName(std::string(binding.cvar), std::string(binding.keys));
+    SetSettingText(binding.cvar, binding.keys);
   }
 }
 

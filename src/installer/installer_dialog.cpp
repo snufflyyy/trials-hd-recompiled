@@ -7,22 +7,13 @@
 #include <cfloat>
 #include <cstdlib>
 #include <cstring>
+#include <format>
 
 #include <SDL3/SDL.h>
-#include <fmt/format.h>
 #include <imgui.h>
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
-
-// Fill in the setup screen from the command line and install without a click
-// (read by TrialsHdApp::OnFinalizePaths).
-REXCVAR_DEFINE_STRING(install_game, "", "Setup",
-                      "Install the game from this package, or a folder with the game and DLC "
-                      "packages, then start it");
-REXCVAR_DEFINE_STRING(install_dlc, "", "Setup",
-                      "Install DLC from this package or folder into the installed game, then "
-                      "start it");
+#include <rex/logging/log_category.h>
+#include <rex/ui/style.h>
 
 namespace trials_hd {
 
@@ -35,7 +26,7 @@ constexpr ImVec4 kWarning(1.0f, 0.75f, 0.35f, 1.0f);
 constexpr ImVec4 kError(1.0f, 0.45f, 0.40f, 1.0f);
 
 std::string Megabytes(uint64_t bytes) {
-  return fmt::format("{:.1f} MB", double(bytes) / (1024.0 * 1024.0));
+  return std::format("{:.1f} MB", double(bytes) / (1024.0 * 1024.0));
 }
 
 fs::path HomeDir() {
@@ -74,10 +65,10 @@ void Label(const char* text, float width) {
 
 }  // namespace
 
-InstallerDialog::InstallerDialog(rex::ui::ImGuiDrawer* drawer, Options options,
+InstallerDialog::InstallerDialog(rex::ui::IUISystem& ui, Options options,
                                  std::function<void(const fs::path&)> on_installed,
                                  std::function<void()> on_dismissed)
-    : ImGuiDialog(drawer),
+    : ui_(ui),
       options_(std::move(options)),
       on_installed_(std::move(on_installed)),
       on_dismissed_(std::move(on_dismissed)) {
@@ -117,11 +108,11 @@ void InstallerDialog::AddPath(fs::path path) {
 // Quit (first start) or Cancel / OK (in game).
 void InstallerDialog::Dismiss() {
   if (on_dismissed_) on_dismissed_();
-  Close();  // Deleted after this frame; stops a scan in progress.
+  open_ = false;  // Deleted after this frame; stops a scan in progress.
 }
 
 void InstallerDialog::OnClose() {
-  ImGuiIO& io = GetIO();
+  ImGuiIO& io = ui_.GetImGuiIO();
   io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
   nav_.Release(io);
 }
@@ -155,7 +146,7 @@ void InstallerDialog::PumpWork() {
         focus_next_ = true;
         return;
       }
-      Close();
+      open_ = false;
       return;
     }
     REXLOG_WARN("Setup: install failed: {}", install_error_);
@@ -236,7 +227,7 @@ void InstallerDialog::MergeScan(installer::ScanResult result) {
     focus_next_ = true;  // Onto Install, now that there may be something to install.
   }
   if (!found && result.problems.empty()) {
-    problems_.push_back(fmt::format("Nothing new to install in {}", scanning_.string()));
+    problems_.push_back(std::format("Nothing new to install in {}", scanning_.string()));
   }
   // Only the latest few; older ones scroll away.
   if (problems_.size() > 4) {
@@ -274,7 +265,7 @@ void InstallerDialog::StartInstall() {
   });
 }
 
-void InstallerDialog::OnDraw(ImGuiIO& io) {
+bool InstallerDialog::Draw(ImGuiIO& io) {
   OpenGamepads();
   {
     std::vector<fs::path> picked;
@@ -287,6 +278,9 @@ void InstallerDialog::OnDraw(ImGuiIO& io) {
     for (auto& path : picked) AddPath(std::move(path));
   }
   PumpWork();
+  if (!open_) {
+    return false;
+  }
 
   io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
   nav_.Feed(io);
@@ -294,7 +288,7 @@ void InstallerDialog::OnDraw(ImGuiIO& io) {
   const ImVec2 center(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
   ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
   // Sized for reading from a couch, like the settings menu.
-  const float scale = imgui_drawer()->style().MenuScale(io.DisplaySize.y);
+  const float scale = ui_.GetStyle().MenuScale(io.DisplaySize.y);
   ImGui::SetNextWindowSize(ImVec2(std::min(620 * scale, io.DisplaySize.x * 0.96f), 0),
                            ImGuiCond_Always);
   ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(FLT_MAX, io.DisplaySize.y * 0.94f));
@@ -326,6 +320,7 @@ void InstallerDialog::OnDraw(ImGuiIO& io) {
   }
   ImGui::End();
   ImGui::PopFont();
+  return open_;
 }
 
 // Gives the next control the keyboard / controller focus on a new screen,
@@ -380,7 +375,7 @@ void InstallerDialog::DrawChoose(float scale) {
     for (size_t i = 0; i < dlc_.size(); ++i) {
       bool selected = dlc_selected_[i];
       const auto label =
-          fmt::format("{}  ({}{})##dlc{}", dlc_[i].display_name, Megabytes(dlc_[i].bytes),
+          std::format("{}  ({}{})##dlc{}", dlc_[i].display_name, Megabytes(dlc_[i].bytes),
                       dlc_installed_[i] ? ", installed" : "", i);
       if (ImGui::Checkbox(label.c_str(), &selected)) {
         dlc_selected_[i] = selected;
@@ -396,7 +391,7 @@ void InstallerDialog::DrawChoose(float scale) {
     uint64_t bytes = 0;
     for (const auto& track : tracks_) bytes += track.bytes;
     const auto label =
-        fmt::format("{} custom tracks  ({})##tracks", tracks_.size(), Megabytes(bytes));
+        std::format("{} custom tracks  ({})##tracks", tracks_.size(), Megabytes(bytes));
     ImGui::Checkbox(label.c_str(), &tracks_selected_);
   }
 
@@ -535,8 +530,8 @@ void InstallerDialog::DrawBrowse(float scale) {
     for (size_t i = 0; i < browse_entries_.size(); ++i) {
       const auto& entry = browse_entries_[i];
       const auto label = entry.is_dir
-                             ? fmt::format("[{}]##e{}", entry.name, i)
-                             : fmt::format("{}    {}##e{}", entry.name, Megabytes(entry.size), i);
+                             ? std::format("[{}]##e{}", entry.name, i)
+                             : std::format("{}    {}##e{}", entry.name, Megabytes(entry.size), i);
       if (ImGui::Selectable(label.c_str())) {
         (entry.is_dir ? open_dir : choose) = browse_dir_ / entry.name;
       }
@@ -568,7 +563,7 @@ void InstallerDialog::DrawInstalling(float scale) {
   const uint64_t total = progress_.bytes_total.load();
   const uint64_t done = std::min(progress_.bytes_done.load(), total);
   const float fraction = total ? float(double(done) / double(total)) : 0.0f;
-  const auto overlay = fmt::format("{} / {}", Megabytes(done), Megabytes(total));
+  const auto overlay = std::format("{} / {}", Megabytes(done), Megabytes(total));
   ImGui::ProgressBar(fraction, ImVec2(-FLT_MIN, 0), overlay.c_str());
   const auto stage = progress_.stage();
   ImGui::TextDisabled("%s", stage.c_str());
@@ -612,7 +607,7 @@ void InstallerDialog::ShowSystemPicker(bool folder) {
       std::lock_guard lock((*holder)->mutex);
       if (!files) {
         (*holder)->errors.push_back(
-            fmt::format("The system file picker is not available ({}); use Browse instead.",
+            std::format("The system file picker is not available ({}); use Browse instead.",
                         SDL_GetError()));
       } else {
         for (; *files; ++files) (*holder)->paths.emplace_back(*files);

@@ -6,13 +6,13 @@
 
 #include <toml++/toml.hpp>
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
+#include "settings.h"
+#include <rex/logging/log_category.h>
 
 namespace trials_hd {
 
 void ApplyPackageLicense(const std::filesystem::path& game_data_root) {
-  if (rex::cvar::GetFlagSource("license_mask") != rex::cvar::Source::kDefault) {
+  if (!IsSettingDefault("kernel.license_mask")) {
     return;  // Explicitly configured by the user.
   }
   auto path = game_data_root / "package_license.toml";
@@ -29,7 +29,10 @@ void ApplyPackageLicense(const std::filesystem::path& game_data_root) {
       REXLOG_WARN("{}: missing license_mask", path.string());
       return;
     }
-    rex::cvar::SetFlagByName("license_mask", std::to_string(*mask));
+    if (auto* registry = GetSettingsRegistry()) {
+      (void)registry->SetText(rex::SettingLayer::kTitle, "kernel.license_mask",
+                              std::to_string(*mask));
+    }
     REXLOG_INFO("Package license mask: {:#x}", *mask);
   } catch (const toml::parse_error& e) {
     REXLOG_WARN("{}: {}", path.string(), e.what());

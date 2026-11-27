@@ -10,7 +10,21 @@
 #include <sstream>
 #include <string_view>
 #include <unordered_set>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <atomic>
+#include <fcntl.h>
+#include <io.h>
+#include <process.h>
+#include <share.h>
+#include <sys/stat.h>
+#else
 #include <unistd.h>
+#endif
 
 namespace stfs {
 
@@ -51,22 +65,59 @@ bool Fail(std::string* error, std::string message) {
   return false;
 }
 
+// Create a sibling exclusively so an incomplete extraction never replaces the target.
+std::FILE* CreateTemporaryFile(const std::filesystem::path& destination,
+                               std::filesystem::path& temporary) {
+#if defined(_WIN32)
+  static std::atomic<unsigned long> sequence{0};
+  int fd = -1;
+  for (int attempt = 0; attempt < 128; ++attempt) {
+    temporary = destination;
+    temporary += L".tmp." + std::to_wstring(_getpid()) + L"." +
+                 std::to_wstring(sequence.fetch_add(1));
+    if (_wsopen_s(&fd, temporary.c_str(), _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY,
+                  _SH_DENYNO, _S_IREAD | _S_IWRITE) == 0) break;
+    fd = -1;
+  }
+  if (fd < 0) return nullptr;
+  std::FILE* file = _wfdopen(fd, L"wb");
+  if (!file) _close(fd);
+#else
+  std::string name = destination.string() + ".tmp.XXXXXX";
+  int fd = mkstemp(name.data());
+  if (fd < 0) return nullptr;
+  temporary = name;
+  std::FILE* file = fdopen(fd, "wb");
+  if (!file) close(fd);
+#endif
+  if (!file) {
+    std::error_code ignored;
+    std::filesystem::remove(temporary, ignored);
+  }
+  return file;
+}
+
+void ReplaceFile(const std::filesystem::path& temporary, const std::filesystem::path& destination,
+                 std::error_code& error) {
+#if defined(_WIN32)
+  if (!MoveFileExW(temporary.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+    error = std::error_code(static_cast<int>(GetLastError()), std::system_category());
+  }
+#else
+  std::filesystem::rename(temporary, destination, error);
+#endif
+}
+
 bool WriteFile(const std::filesystem::path& destination, const char* data, size_t size,
                std::string* error) {
   // Replace only after a complete write, preserving existing files on disk-full errors.
-  std::string temporary = destination.string() + ".tmp.XXXXXX";
-  int fd = mkstemp(temporary.data());
-  if (fd < 0) return Fail(error, "Failed to create temporary file for " + destination.string());
-  std::FILE* file = fdopen(fd, "wb");
-  bool written = false;
-  if (file) {
-    written = size == 0 || std::fwrite(data, 1, size, file) == size;
-    if (std::fclose(file) != 0) written = false;
-  } else {
-    close(fd);
-  }
+  std::filesystem::path temporary;
+  std::FILE* file = CreateTemporaryFile(destination, temporary);
+  if (!file) return Fail(error, "Failed to create temporary file for " + destination.string());
+  bool written = size == 0 || std::fwrite(data, 1, size, file) == size;
+  if (std::fclose(file) != 0) written = false;
   std::error_code ec;
-  if (written) std::filesystem::rename(temporary, destination, ec);
+  if (written) ReplaceFile(temporary, destination, ec);
   if (!written || ec) {
     std::error_code ignored;
     std::filesystem::remove(temporary, ignored);
@@ -389,16 +440,9 @@ bool StfsPackage::ExtractEntry(const StfsEntry& entry, const std::filesystem::pa
                                const std::function<bool(uint64_t)>& on_bytes,
                                std::string* error) {
   if (entry.size > file_size_) return Fail(error, "File size exceeds package size");
-  std::string temporary = destination.string() + ".tmp.XXXXXX";
-  int fd = mkstemp(temporary.data());
-  if (fd < 0) return Fail(error, "Failed to create temporary file for " + destination.string());
-  std::FILE* file = fdopen(fd, "wb");
-  if (!file) {
-    close(fd);
-    std::error_code ignored;
-    std::filesystem::remove(temporary, ignored);
-    return Fail(error, "Failed to write " + destination.string());
-  }
+  std::filesystem::path temporary;
+  std::FILE* file = CreateTemporaryFile(destination, temporary);
+  if (!file) return Fail(error, "Failed to create temporary file for " + destination.string());
   // Blocks are read one at a time (the chain can jump) but written in 1 MiB
   // batches, which is also how often progress is reported.
   constexpr size_t kBatch = 256 * kBlockSize;
@@ -446,7 +490,7 @@ bool StfsPackage::ExtractEntry(const StfsEntry& entry, const std::filesystem::pa
     ok = false;
   }
   std::error_code ec;
-  if (ok) std::filesystem::rename(temporary, destination, ec);
+  if (ok) ReplaceFile(temporary, destination, ec);
   if (!ok || ec) {
     std::error_code ignored;
     std::filesystem::remove(temporary, ignored);

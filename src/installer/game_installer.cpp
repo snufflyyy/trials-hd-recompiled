@@ -4,15 +4,18 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <cstdio>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <unordered_set>
 
-#include <fmt/format.h>
-#include <TinySHA1.hpp>
+extern "C" {
+#include <excrypt_sha.h>
+}
 
-#include <rex/filesystem.h>
+#include <rex/platform/file.h>
 
 #include "installer/stfs_package.h"
 #include "trials_hd_build_info.h"
@@ -30,11 +33,15 @@ bool Fail(std::string* error, std::string message) {
   return false;
 }
 
-std::string HexDigest(sha1::SHA1& hash) {
-  sha1::SHA1::digest32_t digest;
-  hash.finalize(digest);
-  return fmt::format("{:08x}{:08x}{:08x}{:08x}{:08x}", digest[0], digest[1], digest[2],
-                     digest[3], digest[4]);
+std::string HexDigest(EXCRYPT_SHA_STATE& hash) {
+  uint8_t digest[20] = {};
+  ExCryptShaFinal(&hash, digest, sizeof(digest));
+  std::string hex;
+  hex.reserve(sizeof(digest) * 2);
+  for (uint8_t byte : digest) {
+    hex += std::format("{:02x}", byte);
+  }
+  return hex;
 }
 
 std::string ToUpper(std::string text) {
@@ -81,24 +88,25 @@ std::optional<Source> CheckBaseGame(const fs::path& path, std::vector<std::strin
   stfs::StfsPackage package;
   std::string error;
   if (!package.Open(path, &error)) {
-    problems.push_back(fmt::format("{}: {}", FileLabel(path), error));
+    problems.push_back(std::format("{}: {}", FileLabel(path), error));
     return std::nullopt;
   }
   const auto* xex = package.FindEntry("default.xex");
   if (!xex || !package.FindEntry("data/data.pak") || !package.FindEntry("data/data_menu.pak")) {
-    problems.push_back(fmt::format("{}: the package is missing game files", FileLabel(path)));
+    problems.push_back(std::format("{}: the package is missing game files", FileLabel(path)));
     return std::nullopt;
   }
   if (!BuildXexSha1().empty()) {
     std::vector<uint8_t> data;
     if (!package.ReadFile(*xex, data, &error)) {
-      problems.push_back(fmt::format("{}: {}", FileLabel(path), error));
+      problems.push_back(std::format("{}: {}", FileLabel(path), error));
       return std::nullopt;
     }
-    sha1::SHA1 hash;
-    hash.processBytes(data.data(), data.size());
+    EXCRYPT_SHA_STATE hash;
+    ExCryptShaInit(&hash);
+    ExCryptShaUpdate(&hash, data.data(), static_cast<uint32_t>(data.size()));
     if (HexDigest(hash) != BuildXexSha1()) {
-      problems.push_back(fmt::format(
+      problems.push_back(std::format(
           "{}: a different version of Trials HD than this build was made for", FileLabel(path)));
       return std::nullopt;
     }
@@ -116,7 +124,7 @@ std::optional<Source> CheckDlcPackage(const fs::path& path, std::vector<std::str
   stfs::StfsPackage package;
   std::string error;
   if (!package.Open(path, &error)) {
-    problems.push_back(fmt::format("{}: {}", FileLabel(path), error));
+    problems.push_back(std::format("{}: {}", FileLabel(path), error));
     return std::nullopt;
   }
   Source source;
@@ -124,7 +132,7 @@ std::optional<Source> CheckDlcPackage(const fs::path& path, std::vector<std::str
   source.path = path;
   source.package_id = DerivePackageId(path);
   source.display_name = package.display_name().empty()
-                            ? fmt::format("Trials HD DLC ({})", source.package_id.substr(0, 8))
+                            ? std::format("Trials HD DLC ({})", source.package_id.substr(0, 8))
                             : package.display_name();
   source.license_mask = package.license_mask() ? package.license_mask() : 1;
   source.bytes = package.total_file_bytes();
@@ -136,7 +144,7 @@ Source DlcFolderSource(const fs::path& dir) {
   source.kind = SourceKind::kDlcFolder;
   source.path = dir;
   source.package_id = DerivePackageId(dir);
-  source.display_name = fmt::format("Trials HD DLC ({})", dir.filename().string());
+  source.display_name = std::format("Trials HD DLC ({})", dir.filename().string());
   std::error_code ec;
   for (auto it = fs::recursive_directory_iterator(dir, ec); !ec && it != fs::end(it);
        it.increment(ec)) {
@@ -195,21 +203,21 @@ bool WriteBytes(const fs::path& path, const void* data, size_t size, std::string
 }
 
 fs::path ContentDir(const fs::path& root) {
-  return root / "content" / kXuidDir / fmt::format("{:08X}", kTitleId);
+  return root / "content" / kXuidDir / std::format("{:08X}", kTitleId);
 }
 
 fs::path DlcHeaderDir(const fs::path& root) {
-  return ContentDir(root) / "Headers" / fmt::format("{:08X}", kContentTypeDlc);
+  return ContentDir(root) / "Headers" / std::format("{:08X}", kContentTypeDlc);
 }
 
 // Saved games belong to a player: content/<profile xuid>/<title>/.
 fs::path PlayerContentDir(const fs::path& root) {
-  return root / "content" / fmt::format("{:016X}", kProfileXuid) /
-         fmt::format("{:08X}", kTitleId);
+  return root / "content" / std::format("{:016X}", kProfileXuid) /
+         std::format("{:08X}", kTitleId);
 }
 
 fs::path TrackDir(const fs::path& root) {
-  return PlayerContentDir(root) / fmt::format("{:08X}", kContentTypeSavedGame);
+  return PlayerContentDir(root) / std::format("{:08X}", kContentTypeSavedGame);
 }
 
 // One custom track: only the level, as a saved game of the player's
@@ -221,7 +229,7 @@ fs::path TrackDir(const fs::path& root) {
 bool InstallTrack(const Source& source, const fs::path& root, std::string* error) {
   const auto package_dir = TrackDir(root) / source.package_id;
   const auto header_dir =
-      PlayerContentDir(root) / "Headers" / fmt::format("{:08X}", kContentTypeSavedGame);
+      PlayerContentDir(root) / "Headers" / std::format("{:08X}", kContentTypeSavedGame);
   std::error_code ec;
   fs::create_directories(package_dir, ec);
   if (!ec) fs::create_directories(header_dir, ec);
@@ -241,7 +249,7 @@ bool InstallTrack(const Source& source, const fs::path& root, std::string* error
 // content/<xuid>/<title>/Headers/00000002/<id>.header (the console's layout).
 bool InstallDlc(const Source& source, const fs::path& root, uint64_t offset, Progress& progress,
                 std::stop_token stop, std::string* error) {
-  const auto type_dir = fmt::format("{:08X}", kContentTypeDlc);
+  const auto type_dir = std::format("{:08X}", kContentTypeDlc);
   const auto package_dir = ContentDir(root) / type_dir / source.package_id;
   const auto header_dir = DlcHeaderDir(root);
   std::error_code ec;
@@ -255,7 +263,7 @@ bool InstallDlc(const Source& source, const fs::path& root, uint64_t offset, Pro
     bool ok = package.ExtractAll(
         package_dir, /*write_license=*/false,
         [&](const stfs::StfsEntry& entry, uint64_t done, uint64_t) {
-          progress.SetStage(fmt::format("{}: {}", source.display_name, entry.path));
+          progress.SetStage(std::format("{}: {}", source.display_name, entry.path));
           progress.bytes_done = offset + done;
           return !stop.stop_requested();
         },
@@ -272,7 +280,7 @@ bool InstallDlc(const Source& source, const fs::path& root, uint64_t offset, Pro
       if (it->is_directory(ec)) {
         fs::create_directories(destination, ec);
       } else if (it->is_regular_file(ec) && !it->is_symlink(ec)) {
-        progress.SetStage(fmt::format("{}: {}", source.display_name, relative.string()));
+        progress.SetStage(std::format("{}: {}", source.display_name, relative.string()));
         fs::create_directories(destination.parent_path(), ec);
         if (!ec) fs::copy_file(it->path(), destination, fs::copy_options::overwrite_existing, ec);
         done += it->file_size(ec);
@@ -291,7 +299,7 @@ bool InstallDlc(const Source& source, const fs::path& root, uint64_t offset, Pro
 
 }  // namespace
 
-fs::path DefaultInstallDir() { return rex::filesystem::GetExecutableFolder() / "assets"; }
+fs::path DefaultInstallDir() { return rex::platform::GetExecutableFolder() / "assets"; }
 
 std::string_view BuildXexSha1() { return TRIALSHD_BUILD_XEX_SHA1; }
 
@@ -299,14 +307,14 @@ ScanResult Scan(const fs::path& path, std::stop_token stop) {
   ScanResult result;
   std::error_code ec;
   if (!fs::exists(path, ec)) {
-    result.problems.push_back(fmt::format("{} does not exist", path.string()));
+    result.problems.push_back(std::format("{} does not exist", path.string()));
     return result;
   }
   if (fs::is_regular_file(path, ec)) {
     AddCandidate(path, result);
     if (result.sources.empty() && result.problems.empty()) {
       result.problems.push_back(
-          fmt::format("{}: not a Trials HD game or DLC package", FileLabel(path)));
+          std::format("{}: not a Trials HD game or DLC package", FileLabel(path)));
     }
   } else if (fs::is_regular_file(path / "pack.pak", ec)) {
     result.sources.push_back(DlcFolderSource(path));
@@ -367,7 +375,7 @@ bool Install(const Plan& plan, const fs::path& assets_dir, Progress& progress,
   // Some headroom for the file system; the exact figure doesn't matter.
   constexpr uint64_t kSlack = 64ull << 20;
   if (auto space = fs::space(parent, ec); !ec && space.available < total + kSlack) {
-    return Fail(error, fmt::format("Not enough free space in {}: {} MB needed, {} MB free",
+    return Fail(error, std::format("Not enough free space in {}: {} MB needed, {} MB free",
                                    parent.string(), (total + kSlack) >> 20,
                                    space.available >> 20));
   }
@@ -396,7 +404,7 @@ bool Install(const Plan& plan, const fs::path& assets_dir, Progress& progress,
     bool ok = package.ExtractAll(
         work, /*write_license=*/true,
         [&](const stfs::StfsEntry& entry, uint64_t done, uint64_t) {
-          progress.SetStage(fmt::format("{}: {}", game.display_name, entry.path));
+          progress.SetStage(std::format("{}: {}", game.display_name, entry.path));
           progress.bytes_done = done;
           return !stop.stop_requested();
         },
@@ -410,7 +418,7 @@ bool Install(const Plan& plan, const fs::path& assets_dir, Progress& progress,
   }
   for (size_t i = 0; i < plan.tracks.size(); ++i) {
     if (stop.stop_requested()) return abandon(Fail(error, "Cancelled"));
-    progress.SetStage(fmt::format("Custom tracks: {} of {}", i + 1, plan.tracks.size()));
+    progress.SetStage(std::format("Custom tracks: {} of {}", i + 1, plan.tracks.size()));
     if (!InstallTrack(plan.tracks[i], work, error)) return abandon(false);
     offset += plan.tracks[i].bytes;
     progress.bytes_done = offset;
@@ -516,15 +524,17 @@ std::string DerivePackageId(const fs::path& path) {
   if (name.size() == 40 && IsHex(name)) return ToUpper(name + "58");
   // Stable for the same package: a hash of its first 64 KiB (the header),
   // or of a folder's name.
-  sha1::SHA1 hash;
+  EXCRYPT_SHA_STATE hash;
+  ExCryptShaInit(&hash);
   std::error_code ec;
   if (fs::is_regular_file(path, ec)) {
-    std::vector<char> head(0x10000);
+    std::vector<uint8_t> head(0x10000);
     std::ifstream file(path, std::ios::binary);
-    file.read(head.data(), std::streamsize(head.size()));
-    hash.processBytes(head.data(), size_t(file.gcount()));
+    file.read(reinterpret_cast<char*>(head.data()), std::streamsize(head.size()));
+    ExCryptShaUpdate(&hash, head.data(), static_cast<uint32_t>(file.gcount()));
   } else {
-    hash.processBytes(name.data(), name.size());
+    ExCryptShaUpdate(&hash, reinterpret_cast<const uint8_t*>(name.data()),
+                     static_cast<uint32_t>(name.size()));
   }
   return ToUpper(HexDigest(hash) + "58").substr(0, 42);
 }

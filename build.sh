@@ -400,7 +400,7 @@ echo "============================================================"
 # Configure preset if not yet configured, or when CMake flags were supplied, or when cleaning
 if [[ ! -f "$BUILD_DIR/build.ninja" ]] || [[ ${#CMAKE_EXTRA_ARGS[@]} -gt 0 ]]; then
   echo "==> Configuring with preset '$PRESET'..."
-  if [[ "$PLATFORM" == "mac" && $WEB -eq 0 && ${#CMAKE_EXTRA_ARGS[@]} -eq 0 ]]; then
+  if [[ ${#CMAKE_EXTRA_ARGS[@]} -eq 0 ]]; then
     CONFIGURE=(cmake -S "$ROOT_DIR" --preset "$PRESET")
   else
     CONFIGURE=(cmake -S "$ROOT_DIR" --preset "$PRESET" "${CMAKE_EXTRA_ARGS[@]}")

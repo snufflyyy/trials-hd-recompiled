@@ -12,6 +12,11 @@ constexpr ImVec4 Rgb(uint32_t rgb, float alpha = 1.0f) {
                 (rgb & 0xFF) / 255.0f, alpha);
 }
 
+constexpr rex::ui::Color UiRgb(uint32_t rgb, float alpha = 1.0f) {
+  return rex::ui::Color::FromRGBA(((rgb >> 16) & 0xFF) / 255.0f,
+                                  ((rgb >> 8) & 0xFF) / 255.0f, (rgb & 0xFF) / 255.0f, alpha);
+}
+
 // Sampled from the main menu (tests/headless/main_menu_nav.txt captures).
 constexpr uint32_t kInk = 0x0B0908;       // Shadowed panel edges, selection bar.
 constexpr uint32_t kPanel = 0x160F09;     // Menu panel body.
@@ -93,24 +98,24 @@ void ApplyUiTheme(ImGuiStyle& style, rex::ui::Style& ui_style) {
   c[ImGuiCol_NavWindowingDimBg] = Rgb(kInk, 0.2f);
   // The shared menu scrim also covers native ImGui modals; don't dim twice.
   c[ImGuiCol_ModalWindowDimBg] = Rgb(kInk, 0.0f);
-  ui_style.menu_dim_color = ImVec4(0, 0, 0, 0.60f);
+  ui_style.menu_dim_color = rex::ui::Color::FromRGBA(0, 0, 0, 0.60f);
   ui_style.menu_scale = 1.6f;
   ui_style.menu_reference_height = 720.0f;
 
   // The achievements list and unlock toast follow the same palette; the
   // console, debug and settings badge colors are status colors, left as is.
   auto& a = ui_style.achievements;
-  a.window_size = ImVec2(520.0f, 560.0f);
-  a.unlocked_title = Rgb(kCream);
-  a.unlocked_desc = Rgb(kTan);
-  a.locked_title = Rgb(kMuted);
-  a.locked_desc = Rgb(0x6B6355);
-  a.badge_gamerscore = Rgb(kGold);
-  a.row_unlocked_bg = Rgb(kRust, 0.55f);
-  a.header_text = Rgb(kCream);
-  a.progress_bar = Rgb(kGreen);
-  ui_style.toast.text = Rgb(kCream);
-  ui_style.toast.title = Rgb(kGold);
+  a.window_size = rex::Vec2{520.0f, 560.0f};
+  a.unlocked_title = UiRgb(kCream);
+  a.unlocked_desc = UiRgb(kTan);
+  a.locked_title = UiRgb(kMuted);
+  a.locked_desc = UiRgb(0x6B6355);
+  a.badge_gamerscore = UiRgb(kGold);
+  a.row_unlocked_bg = UiRgb(kRust, 0.55f);
+  a.header_text = UiRgb(kCream);
+  a.progress_bar = UiRgb(kGreen);
+  ui_style.toast.text = UiRgb(kCream);
+  ui_style.toast.title = UiRgb(kGold);
 }
 
 }  // namespace trials_hd

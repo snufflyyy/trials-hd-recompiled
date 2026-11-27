@@ -4,13 +4,16 @@
 #include <iterator>
 #include <string_view>
 
-#include <rex/logging.h>
-#include <rex/memory/utils.h>
+#include <rex/logging/log_category.h>
+#include <rex/memory/endian.h>
 #include <rex/ppc/context.h>
-#include <rex/ppc/func.h>
+#include <rex/ppc/hook.h>
+#include <rex/ppc/recompiled_code.h>
 
 #include "guest_ui_text.h"
 #include "trials_hd_app.h"
+
+using trials_hd::TrialsHdApp;
 
 REX_EXTERN(__imp__sub_8265BA38);
 REX_EXTERN(__imp__sub_8265BC90);
@@ -96,7 +99,7 @@ extern "C" REX_FUNC(sub_8265C648) {
   if (clicked_button != 0 && clicked_button == return_button) {
     REXLOG_INFO("Exit Game button pressed; requesting application quit");
     if (auto* app = TrialsHdApp::Instance()) {
-      app->Quit();
+      app->RequestQuit();
     }
     ctx.r3.u64 = 0;
     return;
@@ -108,7 +111,7 @@ extern "C" REX_FUNC(sub_8265C648) {
 extern "C" REX_FUNC(sub_82124A38) {
   REXLOG_INFO("sub_82124A38 (launch dashboard) called; requesting application quit");
   if (auto* app = TrialsHdApp::Instance()) {
-    app->Quit();
+    app->RequestQuit();
   }
   ctx.r3.u64 = 0;
 }

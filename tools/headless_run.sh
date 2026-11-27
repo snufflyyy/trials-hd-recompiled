@@ -36,13 +36,19 @@ sleep 1
 # Renderer flags without a renderer choice pick that renderer (Vulkan is the
 # default; WebGPU flags mean the WebGPU renderer).
 args=("$@")
-if [[ " ${args[*]} " != *" --gpu_plugin="* ]]; then
+if [[ " ${args[*]} " != *" --gpu.driver="* && " ${args[*]} " != *" --gpu_plugin="* ]]; then
   if [[ " ${args[*]} " == *" --webgpu_"* ]]; then
-    args+=(--gpu_plugin=webgpu)
+    args+=(--gpu.driver=webgpu)
   elif [[ " ${args[*]} " == *" --vulkan_"* ]]; then
-    args+=(--gpu_plugin=xenos)
+    args+=(--gpu.driver=vulkan)
   fi
 fi
+for i in "${!args[@]}"; do
+  case "${args[$i]}" in
+    --gpu_plugin=xenos) args[$i]=--gpu.driver=vulkan ;;
+    --gpu_plugin=*) args[$i]="--gpu.driver=${args[$i]#--gpu_plugin=}" ;;
+  esac
+done
 set -- "${args[@]}"
 
 data_root="${GAME_DATA_ROOT-$root/assets}"

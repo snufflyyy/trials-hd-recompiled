@@ -8,30 +8,23 @@
 
 #include <imgui.h>
 
-#include <rex/cvar.h>
+#include "settings.h"
 #include <rex/perf/frame_timing.h>
-
-REXCVAR_DEFINE_BOOL(show_performance_overlay, false, "Display",
-                    "Show the FPS counter (F2)")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
 
 namespace trials_hd {
 
 namespace {
 
+rex::ScopeGuard g_overlay_guard;
 std::unique_ptr<PerformanceOverlay> g_overlay;
 
 int FpsLimit() {
-  try {
-    return std::stoi(rex::cvar::GetFlagByName("present_fps_limit"));
-  } catch (...) {
-    return 0;
-  }
+  return GetSettingInt("gpu.xenos.present_fps_limit", 0);
 }
 
 }  // namespace
 
-void PerformanceOverlay::OnDraw(ImGuiIO& io) {
+bool PerformanceOverlay::Draw(ImGuiIO& io) {
   const rex::perf::FrameTiming t = rex::perf::GetFrameTiming();
 
   // Smooth for the frame rate the player asked for (at most 60): green at it,
@@ -55,21 +48,28 @@ void PerformanceOverlay::OnDraw(ImGuiIO& io) {
   }
   ImGui::End();
   ImGui::PopFont();
+  return true;
 }
 
-void SyncPerformanceOverlay(rex::ui::ImGuiDrawer* drawer) {
-  const bool show = REXCVAR_GET(show_performance_overlay);
-  if (show && !g_overlay && drawer) {
-    g_overlay = std::make_unique<PerformanceOverlay>(drawer);
+void SyncPerformanceOverlay(rex::ui::IUISystem& ui) {
+  const bool show = GetTrialsSettings().show_performance_overlay.Get();
+  if (show && !g_overlay) {
+    g_overlay = std::make_unique<PerformanceOverlay>();
+    g_overlay_guard = ui.AddDialog(*g_overlay);
   } else if (!show && g_overlay) {
-    g_overlay.reset();
+    ShutdownPerformanceOverlay();
   }
 }
 
-void TogglePerformanceOverlay(rex::ui::ImGuiDrawer* drawer) {
-  rex::cvar::SetFlagByName("show_performance_overlay",
-                           REXCVAR_GET(show_performance_overlay) ? "false" : "true");
-  SyncPerformanceOverlay(drawer);
+void ShutdownPerformanceOverlay() {
+  g_overlay_guard = {};
+  g_overlay.reset();
+}
+
+void TogglePerformanceOverlay(rex::ui::IUISystem& ui) {
+  auto& setting = GetTrialsSettings().show_performance_overlay;
+  (void)setting.SetText(rex::SettingLayer::kRuntime, setting.Get() ? "false" : "true");
+  SyncPerformanceOverlay(ui);
 }
 
 }  // namespace trials_hd

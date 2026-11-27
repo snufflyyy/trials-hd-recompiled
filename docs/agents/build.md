@@ -53,7 +53,7 @@ page flags.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `TRIALSHD_WEBGPU` | ON | Build `rexgpu-webgpu`, `trials_hd_webgpu`, `webgpu_smoke`; needs Dawn |
+| `TRIALSHD_WEBGPU` | OFF | Optional native WebGPU renderer; not yet ported to SDK v0.11 |
 | `TRIALSHD_WEB` | OFF | Browser build; only under `emcmake`, then `cmake/web/trials_hd_web.cmake` takes over |
 | `TRIALSHD_BUILD_TESTING` | ON | Project tests (only if `tests/` exists, i.e. on `dev`) |
 | `TRIALSHD_CALL_TRACE` (+ `TRIALSHD_CALL_TRACE_RANGE`) | OFF | Per-function call counters (`game-hooks.md`); needs generated code |
@@ -75,7 +75,7 @@ page flags.
 
 ## Dawn
 
-The first configure with `TRIALSHD_WEBGPU=ON` and no Dawn found runs
+Before the SDK v0.11 update, the first configure with `TRIALSHD_WEBGPU=ON` and no Dawn found ran
 `tools/build_dawn.sh`: it clones Dawn into `thirdparty/dawn` at a pinned commit, builds it in
 `out/dawn-build` and installs it to `out/dawn-install` (long; downloads). Dawn's exported
 targets need `find_package(Threads)` first; the target is `dawn::webgpu_dawn`.
@@ -94,6 +94,20 @@ targets need `find_package(Threads)` first; the target is `dawn::webgpu_dawn`.
   message; the SDK adds `-msse4.1` to the generated code anyway) and `-mcpu=apple-m1` (all
   Apple Silicon). They were `x86-64-v3` / `apple-m3` until 2026-10-19, which needed AVX2 /
   an M3-class CPU; no measured speed-up was recorded for them.
+
+## Cross-platform check (2026-11-27)
+
+On macOS ARM64, Zig cross-compiled the STFS extractor and the installer and
+`graphics_settings.cpp` sources for x86-64 Linux and Windows. The Vulkan texture
+cache also cross-compiled for both targets; the Linux check used an opaque
+Wayland type stub, not a complete Linux SDK. The extractor was not run on either
+target, and these checks are not a full game build. Windows has no
+project preset or supported build workflow. Linux packaging now includes the
+versioned SDL SONAME and the staging target refreshes SDK provider modules.
+The reported 4K black screen was not reproduced in offscreen tests; the user
+confirmed both 1440p and 4K display on macOS after a rebuild, but the 4K run
+later logged roughly 9–11 guest FPS. Linux and Windows rendering at those
+resolutions remain unverified.
 
 ## macOS notes
 

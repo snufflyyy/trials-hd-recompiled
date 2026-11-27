@@ -1,6 +1,6 @@
 # trials_hd - ReXGlue Recompiled Project
 #
-# SDK boilerplate lives in generated/rexglue.cmake.
+# ReXGlue's project helpers provide the native build and codegen targets.
 
 cmake_minimum_required(VERSION 3.25)
 cmake_policy(SET CMP0069 NEW)
@@ -17,9 +17,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # submodule, or updated after a pull. See cmake/sdk_patches.cmake.
 include(cmake/sdk_patches.cmake)
 
-# Browser build (docs/web-port/README.md): only with -DTRIALSHD_WEB=ON under
-# Emscripten's toolchain (preset web-wasm64-release). It has its own build
-# description and never reaches the native one below.
+# Browser build (docs/web-port/README.md) has its own build description and
+# never reaches the native one below.
 option(TRIALSHD_WEB "Build for the browser (Emscripten, WebAssembly + WebGPU)" OFF)
 if(TRIALSHD_WEB)
     if(NOT EMSCRIPTEN)
@@ -42,7 +41,13 @@ if(NOT _trialshd_multi_config AND CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDeb
         "Enable lightweight perf counter registry and overlay")
 endif()
 
-include(generated/rexglue.cmake)
+if(NOT REXGLUE_VMA_INCLUDE_DIR AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/out/vma/vk_mem_alloc.h")
+    set(REXGLUE_VMA_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/out/vma" CACHE PATH
+        "Directory containing vk_mem_alloc.h")
+endif()
+
+add_subdirectory("${REXSDK_DIR}" rexglue-sdk)
+rexglue_project(trials_hd OUTPUT_DIR generated/default)
 
 # The SDK sets REXGLUE_ROOT inside its own add_subdirectory scope but doesn't
 # propagate it to the parent. The macOS MoltenVK ICD staging helper needs it.
@@ -50,10 +55,9 @@ if(NOT REXGLUE_ROOT AND REXSDK_DIR)
     set(REXGLUE_ROOT "${REXSDK_DIR}")
 endif()
 
-# Sources
-set(TRIALSHD_SOURCES
-    src/main.cpp
-    src/fallback_audio.cpp
+# Host sources shared with trials_hd (main.cpp sits directly on the executable
+# so rexglue_setup_target links recompiled code cleanly alongside the common library).
+set(TRIALSHD_COMMON_SOURCES
     src/graphics_settings.cpp
     src/performance_overlay.cpp
     src/ui_theme.cpp
@@ -73,18 +77,18 @@ set(TRIALSHD_SOURCES
     src/installer/installer_dialog.cpp
 )
 
+add_library(trials_hd_common OBJECT ${TRIALSHD_COMMON_SOURCES})
+rexglue_setup_host_library(trials_hd_common)
+
 if(WIN32)
-    add_executable(trials_hd WIN32 ${TRIALSHD_SOURCES})
+    add_executable(trials_hd WIN32 src/main.cpp)
 else()
-    add_executable(trials_hd ${TRIALSHD_SOURCES})
+    add_executable(trials_hd src/main.cpp)
 endif()
 
-# Native WebGPU renderer plugin (docs/webgpu-renderer/README.md), the default
-# renderer; the Vulkan one (xenos) is always built too, as the fallback. Needs
-# Dawn: tools/build_dawn.sh installs it to out/dawn-install, and the first
-# configure runs it when no Dawn is found. -DTRIALSHD_WEBGPU=OFF skips it.
-option(TRIALSHD_WEBGPU "Build the WebGPU renderer plugin (rexgpu-webgpu)" ON)
-set(TRIALSHD_GPU_PLUGINS xenos)
+# The v0.11 SDK changes the renderer API. Keep the optional WebGPU renderer
+# off by default until it is ported; Vulkan remains the native renderer.
+option(TRIALSHD_WEBGPU "Build the WebGPU renderer plugin (not yet ported to SDK v0.11)" OFF)
 if(TRIALSHD_WEBGPU)
     find_package(Threads REQUIRED)  # Dawn's exported targets reference Threads::Threads
     list(APPEND CMAKE_PREFIX_PATH "${CMAKE_CURRENT_SOURCE_DIR}/out/dawn-install")
@@ -100,12 +104,12 @@ if(TRIALSHD_WEBGPU)
         endif()
         find_package(Dawn REQUIRED)
     endif()
-    # Must exist before rexglue_setup_target, which stages in-tree plugins.
     add_subdirectory(src/gpu_webgpu)
-    list(APPEND TRIALSHD_GPU_PLUGINS webgpu)
 endif()
 
-rexglue_setup_target(trials_hd GPU_PLUGINS ${TRIALSHD_GPU_PLUGINS})
+rexglue_setup_target(trials_hd)
+target_link_libraries(trials_hd PRIVATE trials_hd_common)
+target_link_libraries(trials_hd_common PUBLIC SDL3::SDL3 excrypt tomlplusplus rexui)
 
 # The game code is generated from the player's default.xex (build.sh extracts
 # it from their package to out/xex/). Its SHA-1 goes into the binary so the
@@ -118,9 +122,12 @@ if(EXISTS "${TRIALSHD_BUILD_XEX}")
 endif()
 configure_file(cmake/trials_hd_build_info.h.in
                "${CMAKE_CURRENT_BINARY_DIR}/build_info/trials_hd_build_info.h" @ONLY)
+target_include_directories(trials_hd_common PUBLIC
+    "${CMAKE_CURRENT_BINARY_DIR}/build_info"
+    "${REXSDK_DIR}/src")
 target_include_directories(trials_hd PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}/build_info"
-    "${REXSDK_DIR}/thirdparty/crypto")  # TinySHA1.hpp
+    "${REXSDK_DIR}/src")
 
 # A fresh checkout has no generated code when CMake configures, so there is
 # nothing to compile the game from yet (CMake only lists generated sources that
@@ -140,14 +147,26 @@ if(NOT REXGLUE_ENTRYPOINT_GENERATED_SOURCES)
 endif()
 
 # The SDK's rexglue_configure_target() (called from rexglue_setup_target above)
-# stages the shared runtime libraries next to the executable only on Windows and
-# macOS (plus the MoltenVK Vulkan stack on macOS), and stages the GPU plugin
-# only when trials_hd relinks, so an SDK-only change would leave stale copies.
-# The binary's RPATH is $ORIGIN / @executable_path, so copy them alongside it on
-# every build; copy_if_different keeps this cheap.
+# stages the shared runtime libraries next to the executable on build/relink.
+# Keep an explicit staging helper target so an SDK-only edit refreshes the copies
+# alongside trials_hd without forcing trials_hd to relink.
 if(NOT WIN32)
-    set(TRIALSHD_RUNTIME_LIBS $<TARGET_FILE:rexruntime> $<TARGET_FILE:rexgpu-xenos>)
-    set(TRIALSHD_RUNTIME_LIB_TARGETS rexruntime rexgpu-xenos)
+    set(TRIALSHD_RUNTIME_LIB_TARGETS)
+    set(TRIALSHD_RUNTIME_LIBS)
+    # SDK v0.11 splits the runtime into libraries and dynamically loaded
+    # providers. Refresh all of them, not just the executable's link inputs.
+    foreach(_lib IN ITEMS rexbase rexppc rexkernel rexapp rexfilesystem rexapu
+            rexhid rexui rexgpu rexxam rexxbdm rexgpu-xenos-null
+            rexgpu-xenos-vulkan rexapu-sdl3 rexhid-sdl3 rexui-sdl3)
+        if(TARGET ${_lib})
+            list(APPEND TRIALSHD_RUNTIME_LIB_TARGETS ${_lib})
+            list(APPEND TRIALSHD_RUNTIME_LIBS $<TARGET_FILE:${_lib}>)
+        endif()
+    endforeach()
+    if(TARGET SDL3::SDL3-shared)
+        list(APPEND TRIALSHD_RUNTIME_LIB_TARGETS SDL3::SDL3-shared)
+        list(APPEND TRIALSHD_RUNTIME_LIBS $<TARGET_SONAME_FILE:SDL3::SDL3-shared>)
+    endif()
     if(TARGET rexgpu-webgpu)
         list(APPEND TRIALSHD_RUNTIME_LIBS $<TARGET_FILE:rexgpu-webgpu>)
         list(APPEND TRIALSHD_RUNTIME_LIB_TARGETS rexgpu-webgpu)
@@ -168,13 +187,6 @@ if(NOT WIN32)
     add_dependencies(trials_hd trials_hd_stage_libs)
 endif()
 
-# rex_app.cpp (compiled into this target by the SDK) includes imgui.h, but
-# rexruntime links imgui privately, so the header path does not propagate when
-# the SDK is built from source. Take only the include directory: linking
-# imgui::imgui would add a second copy of ImGui's global context.
-target_include_directories(trials_hd PRIVATE
-    $<TARGET_PROPERTY:imgui::imgui,INTERFACE_INCLUDE_DIRECTORIES>)
-
 # The SDK forces BUILD_TESTING off; keep project tests independent of that cache entry.
 option(TRIALSHD_BUILD_TESTING "Build project regression tests" ON)
 if(TRIALSHD_BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests")
@@ -187,17 +199,20 @@ if(TRIALSHD_BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests")
     add_test(NAME render_pose COMMAND render_pose_test)
     add_executable(imgui_sharpness_test tests/imgui_sharpness_test.cpp
         src/performance_overlay.cpp src/ui_theme.cpp)
-    target_link_libraries(imgui_sharpness_test PRIVATE rex::runtime)
-    target_include_directories(imgui_sharpness_test PRIVATE src
-        $<TARGET_PROPERTY:imgui::imgui,INTERFACE_INCLUDE_DIRECTORIES>)
+    target_link_libraries(imgui_sharpness_test PRIVATE rex::sdk)
+    target_include_directories(imgui_sharpness_test PRIVATE src "${REXSDK_DIR}/src")
     add_test(NAME imgui_sharpness COMMAND imgui_sharpness_test)
     add_executable(guest_ui_text_test tests/guest_ui_text_test.cpp)
     target_include_directories(guest_ui_text_test PRIVATE src)
-    target_link_libraries(guest_ui_text_test PRIVATE rex::runtime)
+    target_link_libraries(guest_ui_text_test PRIVATE rex::sdk)
     add_test(NAME guest_ui_text COMMAND guest_ui_text_test)
     # Bookkeeping of the vulkan_gpu_profile timestamp profiler (header only, no device).
     add_executable(vk_gpu_profile_test tests/vk_gpu_profile_test.cpp)
-    target_link_libraries(vk_gpu_profile_test PRIVATE rex::runtime)
+    target_link_libraries(vk_gpu_profile_test PRIVATE rex::sdk)
+    if(TARGET Vulkan::Headers)
+        target_link_libraries(vk_gpu_profile_test PRIVATE Vulkan::Headers)
+    endif()
+    target_include_directories(vk_gpu_profile_test PRIVATE "${REXSDK_DIR}/src")
     add_test(NAME vk_gpu_profile COMMAND vk_gpu_profile_test)
     find_package(Python3 QUIET COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)
@@ -207,14 +222,17 @@ if(TRIALSHD_BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests")
                  ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_render_pose_log_test.py)
         add_test(NAME tracy_default COMMAND ${Python3_EXECUTABLE}
                  ${CMAKE_CURRENT_SOURCE_DIR}/tests/tracy_default_test.py ${CMAKE_COMMAND})
+        add_test(NAME package_script COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/package_script_test.py)
+        add_test(NAME run_script COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_script_test.py)
     endif()
     # The game installer on synthetic packages, against tools/add_dlc.py. Its
     # own build_info header stands in for the build's default.xex hash.
     add_executable(installer_cli tests/installer/installer_cli.cpp
                    src/installer/game_installer.cpp src/installer/stfs_package.cpp)
-    target_include_directories(installer_cli PRIVATE src tests/installer
-                               "${REXSDK_DIR}/thirdparty/crypto")
-    target_link_libraries(installer_cli PRIVATE rex::runtime)
+    target_include_directories(installer_cli PRIVATE src tests/installer)
+    target_link_libraries(installer_cli PRIVATE rex::sdk excrypt)
     if(Python3_Interpreter_FOUND)
         add_test(NAME installer COMMAND ${Python3_EXECUTABLE}
                  ${CMAKE_CURRENT_SOURCE_DIR}/tests/installer/test_installer.py
@@ -225,7 +243,7 @@ endif()
 # Development tool: dumps the loaded XEX image for writing codegen overrides.
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/xex_dump")
     add_executable(xex_dump EXCLUDE_FROM_ALL tools/xex_dump/xex_dump.cpp)
-    target_link_libraries(xex_dump PRIVATE rex::runtime)
+    target_link_libraries(xex_dump PRIVATE rex::sdk)
 endif()
 
 # The game installer's STFS reader (src/installer/stfs_package.cpp) as a CLI:

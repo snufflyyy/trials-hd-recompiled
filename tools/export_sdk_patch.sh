@@ -10,7 +10,12 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 sdk="$root/thirdparty/rexglue-sdk"
-out="$root/patches/rexglue-sdk/trials-hd.patch"
+revision="$(git -C "$sdk" rev-parse HEAD)"
+case "$revision" in
+  c94f5ebdcb3c9d1a460ca48e04f9758448f8d518) out="$root/patches/rexglue-sdk/trials-hd.patch" ;;
+  ebac1cf0d04bab0042a5dd6148b34ab3953e9c0d) out="$root/patches/rexglue-sdk/trials-hd-v011.patch" ;;
+  *) echo "No Trials SDK patch is configured for revision $revision" >&2; exit 1 ;;
+esac
 
 # Include new files in the diff without staging their contents.
 git -C "$sdk" ls-files --others --exclude-standard -z | xargs -0 -r git -C "$sdk" add -N --

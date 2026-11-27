@@ -5,6 +5,17 @@ The native default renderer: the SDK's Xenia-derived GPU emulation
 Trials-specific speedups are added to it through `patches/rexglue-sdk/trials-hd.patch`
 (read `sdk-patches.md` first).
 
+## SDK v0.11 macOS scale check (2026-11-27)
+
+On an Apple M3 MacBook, the user reported a black screen after selecting 3x
+(3840x2160) and restarting. The original failure was not reproduced or traced
+to a confirmed cause. After the native rebuild, the user confirmed that both
+2x (2560x1440) and 3x displayed on screen. The 3x log confirmed a 3840x2160
+source but later recorded around 9–11 guest FPS; this is not a performance pass.
+Offscreen 2x and 3x runs advanced at about 60 guest FPS without a presentable
+surface, so they do not verify presentation or gameplay performance. Linux and
+Windows presentation at these scales has not been tested in this session.
+
 ## Goal and state
 
 - **Goal (user, 2026-10-17):** 500 FPS at 2560x1440 (2x render scale) on an RX 7800 XT

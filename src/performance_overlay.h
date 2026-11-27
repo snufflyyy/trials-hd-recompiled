@@ -5,27 +5,27 @@
 
 #pragma once
 
-#include <rex/ui/imgui_dialog.h>
+#include <rex/ui/ui_system.h>
 
 namespace trials_hd {
 
-class PerformanceOverlay : public rex::ui::ImGuiDialog {
+class PerformanceOverlay : public rex::ui::DialogBase {
  public:
-  explicit PerformanceOverlay(rex::ui::ImGuiDrawer* drawer) : ImGuiDialog(drawer) {}
-
   // New game frames repaint it; it must not keep the window repainting on its own.
-  bool WantsContinuousPaint() const override { return false; }
+  bool NeedsContinuousPaint() const override { return false; }
   bool WantsBackgroundDim() const override { return false; }
+  bool WantsExclusiveInput() const override { return false; }
 
- protected:
-  void OnDraw(ImGuiIO& io) override;
-
+  bool Draw(ImGuiIO& io) override;
 };
 
-// Shows or hides the overlay to match show_performance_overlay. UI thread only.
-void SyncPerformanceOverlay(rex::ui::ImGuiDrawer* drawer);
+// Shows or hides the overlay to match trials.show_performance_overlay. UI thread only.
+void SyncPerformanceOverlay(rex::ui::IUISystem& ui);
 
-// Flips show_performance_overlay and applies it. UI thread only.
-void TogglePerformanceOverlay(rex::ui::ImGuiDrawer* drawer);
+// Releases the overlay before the UI system stops. UI thread only.
+void ShutdownPerformanceOverlay();
+
+// Flips trials.show_performance_overlay and applies it. UI thread only.
+void TogglePerformanceOverlay(rex::ui::IUISystem& ui);
 
 }  // namespace trials_hd

@@ -16,9 +16,10 @@
 
 #include <cstdint>
 
-#include <rex/memory/utils.h>
+#include <rex/memory/endian.h>
 #include <rex/ppc/context.h>
-#include <rex/ppc/func.h>
+#include <rex/ppc/hook.h>
+#include <rex/ppc/recompiled_code.h>
 
 REX_EXTERN(__imp__sub_8261ECE0);
 REX_EXTERN(__imp__sub_8263B570);

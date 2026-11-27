@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-#include <rex/ui/imgui_dialog.h>
+#include <rex/ui/ui_system.h>
 
 #include "gamepad_nav.h"
 
@@ -34,9 +34,9 @@ float VsyncRefreshRate();
 // or 0 before the window or display exists. Any thread.
 float DisplayRefreshRate();
 
-// Owns itself once shown: Close() deletes it after the current frame, and
-// on_closed runs just before that so the owner can drop its pointer.
-class GraphicsSettingsDialog : public rex::ui::ImGuiDialog {
+// Owns itself once shown via IUISystem::AddDialog(std::unique_ptr):
+// returning false from Draw() removes and deletes it after on_closed runs.
+class GraphicsSettingsDialog : public rex::ui::DialogBase {
  public:
   // The Game tab: installed DLC and custom tracks, and Add DLC or tracks (opens
   // the installer, src/installer/). Without on_add_dlc (the web build) there is
@@ -47,14 +47,14 @@ class GraphicsSettingsDialog : public rex::ui::ImGuiDialog {
     std::function<void()> on_add_dlc;
   };
 
-  GraphicsSettingsDialog(rex::ui::ImGuiDrawer* drawer, std::filesystem::path config_path,
+  GraphicsSettingsDialog(rex::ui::IUISystem& ui, std::filesystem::path config_path,
                          std::function<void()> on_closed, GameTab game_tab = {});
 
-  // Closes the dialog after the current frame (it then deletes itself).
-  void RequestClose() { Close(); }
+  // Closes the dialog on the next Draw().
+  void RequestClose() { open_ = false; }
 
- protected:
-  void OnDraw(ImGuiIO& io) override;
+  bool WantsExclusiveInput() const override { return true; }
+  bool Draw(ImGuiIO& io) override;
   void OnClose() override;
 
  private:
@@ -65,6 +65,8 @@ class GraphicsSettingsDialog : public rex::ui::ImGuiDialog {
   void DrawGameTab(float label_width);
   int TabCount() const { return game_tab_.on_add_dlc ? 3 : 2; }
 
+  rex::ui::IUISystem& ui_;
+  bool open_ = true;
   int tab_ = 0;            // shown tab: 0 Controls, 1 Graphics, 2 Game
   int requested_tab_ = -1;  // tab to select on the next frame (LB / RB)
 

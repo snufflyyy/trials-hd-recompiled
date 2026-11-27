@@ -5,34 +5,22 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <format>
 #include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include <SDL3/SDL.h>
-#include <fmt/format.h>
 #include <imgui.h>
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
+#include <rex/logging/log_category.h>
+#include <rex/ui/style.h>
 
 #include "gamepad_nav.h"
 #include "keyboard_controls.h"
 #include "performance_overlay.h"
-
-REXCVAR_DEFINE_INT32(display_width, 0, "Display",
-                     "Window width, or fullscreen mode width (0 = desktop resolution)")
-    .range(0, 16384)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
-REXCVAR_DEFINE_INT32(display_height, 0, "Display",
-                     "Window height, or fullscreen mode height (0 = desktop resolution)")
-    .range(0, 16384)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
-REXCVAR_DEFINE_BOOL(host_vsync, true, "Display",
-                    "Synchronize presentation with the display refresh (no tearing)")
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
-REXCVAR_DECLARE(std::string, gpu_plugin);
+#include "settings.h"
 
 namespace trials_hd {
 
@@ -54,18 +42,6 @@ bool g_startup_vsync = true;
 bool g_startup_fps_unlock = true;
 // Refresh rate of the display mode the window is presented in (UI thread writes).
 std::atomic<float> g_refresh_rate{0.0f};
-
-int GetInt(std::string_view name) {
-  try {
-    return std::stoi(rex::cvar::GetFlagByName(name));
-  } catch (...) {
-    return 0;
-  }
-}
-
-bool GetBool(std::string_view name) {
-  return rex::cvar::GetFlagByName(name) == "true";
-}
 
 // Web: the page owns the canvas size and fullscreen state (W-L08), and SDL
 // video is not used, so the display queries below are native only.
@@ -172,62 +148,59 @@ void RestartNote(bool pending) {
 
 void ApplyStartupGraphicsSettings() {
   // Record the renderer chosen at startup (may have come from config or CLI).
-  std::string renderer = REXCVAR_GET(gpu_plugin);
-  if (renderer.empty()) {
-#if defined(__EMSCRIPTEN__)
-    renderer = "webgpu";
-#else
-    renderer = "xenos";  // Vulkan is the native default (TrialsHdApp::OnPreSetup).
-#endif
+  std::string renderer = GetSettingText("gpu.driver", "vulkan");
+  if (renderer.empty() || renderer == "any" || renderer == "xenos") {
+    renderer = "vulkan";
   }
   g_startup_renderer = renderer;
 
-  std::string adapter_str = rex::cvar::GetFlagByName("webgpu_adapter");
+  std::string adapter_str = GetSettingText("webgpu_adapter");
   try {
     g_startup_webgpu_adapter = adapter_str.empty() ? -1 : std::stoi(adapter_str);
   } catch (...) {
     g_startup_webgpu_adapter = -1;
   }
 
-  g_startup_vsync = REXCVAR_GET(host_vsync);
-  g_startup_fps_unlock = GetBool("fps_unlock");
+  g_startup_vsync = GetSettingBool("gpu.vsync", true);
+  g_startup_fps_unlock = GetTrialsSettings().fps_unlock.Get();
   // The presenter prefers immediate, then mailbox, then FIFO-relaxed, then FIFO.
   // VSync on removes the tearing / unsynchronized modes from that list.
   const char* allow = g_startup_vsync ? "false" : "true";
-  rex::cvar::SetFlagByName("vulkan_allow_present_mode_immediate", allow);
-  rex::cvar::SetFlagByName("vulkan_allow_present_mode_mailbox", allow);
-  // Apply the same present-mode policy for WebGPU when it is the active renderer.
-  if (renderer == "webgpu") {
-    rex::cvar::SetFlagByName("webgpu_allow_present_mode_immediate", allow);
-    rex::cvar::SetFlagByName("webgpu_allow_present_mode_mailbox", allow);
+  if (auto* registry = GetSettingsRegistry()) {
+    (void)registry->SetText(rex::SettingLayer::kTitle,
+                            "gpu.vulkan.allow_present_mode_immediate", allow);
+    (void)registry->SetText(rex::SettingLayer::kTitle,
+                            "gpu.vulkan.allow_present_mode_mailbox", allow);
+    // Apply the same present-mode policy for WebGPU when it is the active renderer.
+    if (renderer == "webgpu") {
+      (void)registry->SetText(rex::SettingLayer::kTitle, "webgpu_allow_present_mode_immediate",
+                              allow);
+      (void)registry->SetText(rex::SettingLayer::kTitle, "webgpu_allow_present_mode_mailbox",
+                              allow);
+    }
   }
 }
 
 void ApplyDisplayMode() {
   if (g_startup_render_scale.empty()) {
-    g_startup_render_scale = rex::cvar::GetFlagByName("draw_resolution_scale_x");
+    g_startup_render_scale = GetSettingText("gpu.resolution_scale_x", "1");
   }
 #if !defined(__EMSCRIPTEN__)
   SDL_Window* window = FindGameWindow();
   if (!window) {
     return;
   }
-  const int w = REXCVAR_GET(display_width);
-  const int h = REXCVAR_GET(display_height);
+  const int w = GetSettingInt("ui.window_width");
+  const int h = GetSettingInt("ui.window_height");
   const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
   const SDL_DisplayMode* desktop = SDL_GetDesktopDisplayMode(display);
   float refresh_rate = desktop ? desktop->refresh_rate : 0.0f;
-  if (GetBool("fullscreen")) {
+  if (GetSettingBool("ui.fullscreen")) {
     SDL_DisplayMode mode;
     if (w > 0 && h > 0 &&
         SDL_GetClosestFullscreenDisplayMode(display, w, h, 0.0f, true, &mode)) {
-      SDL_SetWindowFullscreenMode(window, &mode);  // Exclusive at the chosen size.
       refresh_rate = mode.refresh_rate;
-    } else {
-      SDL_SetWindowFullscreenMode(window, nullptr);  // Borderless at desktop size.
     }
-  } else if (w > 0 && h > 0) {
-    SDL_SetWindowSize(window, w, h);
   }
   g_refresh_rate.store(refresh_rate);
 #endif
@@ -264,18 +237,18 @@ float VsyncRefreshRate() {
   return g_startup_vsync ? DisplayRefreshRate() : 0.0f;
 }
 
-GraphicsSettingsDialog::GraphicsSettingsDialog(rex::ui::ImGuiDrawer* drawer,
-                                               std::filesystem::path config_path,
-                                               std::function<void()> on_closed,
-                                               GameTab game_tab)
-    : ImGuiDialog(drawer),
-      config_path_(std::move(config_path)),
-      on_closed_(std::move(on_closed)),
-      game_tab_(std::move(game_tab)) {}
+  GraphicsSettingsDialog::GraphicsSettingsDialog(rex::ui::IUISystem& ui,
+                                                 std::filesystem::path config_path,
+                                                 std::function<void()> on_closed,
+                                                 GameTab game_tab)
+      : ui_(ui),
+        config_path_(std::move(config_path)),
+        on_closed_(std::move(on_closed)),
+        game_tab_(std::move(game_tab)) {}
 
 void GraphicsSettingsDialog::OnClose() {
   // Release any gamepad keys still held so ImGui doesn't keep them pressed.
-  ImGuiIO& io = GetIO();
+  ImGuiIO& io = ui_.GetImGuiIO();
   io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
   nav_.Release(io);
   if (on_closed_) {
@@ -298,7 +271,7 @@ void GraphicsSettingsDialog::FeedGamepadNavigation(ImGuiIO& io) {
   if (b_pressed && capture_binding_ >= 0) {
     capture_binding_ = -1;  // Cancels waiting for a key.
   } else if (b_pressed && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
-    Close();
+    open_ = false;
   }
 }
 
@@ -307,10 +280,10 @@ void GraphicsSettingsDialog::FeedGamepadNavigation(ImGuiIO& io) {
 void GraphicsSettingsDialog::DrawControlsTab(float label_width, bool& key_bound) {
   const float kLabelWidth = label_width;
   auto label = [&](const char* text) { Label(text, label_width); };
-  bool keyboard = GetBool("mnk_mode");
+  bool keyboard = GetSettingBool("hid.mnk_mode");
   label("Keyboard");
   if (ImGui::Checkbox("##keyboard", &keyboard)) {
-    rex::cvar::SetFlagByName("mnk_mode", keyboard ? "true" : "false");
+    SetSettingText("hid.mnk_mode", keyboard ? "true" : "false");
   }
   if (capture_binding_ >= 0 && ImGui::GetFrameCount() > capture_frame_) {
     // A fresh press (not the one that clicked the slot): bind it. Delete
@@ -347,7 +320,7 @@ void GraphicsSettingsDialog::DrawControlsTab(float label_width, bool& key_bound)
         const std::string text =
             waiting ? "Press a key..." : (slot < keys.size() ? keys[slot] : "-");
         // "###": the ID ignores the label, which changes while waiting.
-        if (ImGui::Button(fmt::format("{}###key{}_{}", text, i, slot).c_str(),
+        if (ImGui::Button(std::format("{}###key{}_{}", text, i, slot).c_str(),
                           ImVec2(slot_width, 0))) {
           if (waiting) {
             capture_binding_ = -1;
@@ -405,17 +378,17 @@ void GraphicsSettingsDialog::DrawGraphicsTab(float label_width) {
   ImGui::TextDisabled("Resize the browser window; double-click the canvas for fullscreen.");
 #else
   // Renderer (Vulkan / WebGPU)
-  std::string cur_renderer = REXCVAR_GET(gpu_plugin);
-  if (cur_renderer.empty()) {
-    cur_renderer = "xenos";
+  std::string cur_renderer = GetSettingText("gpu.driver");
+  if (cur_renderer.empty() || cur_renderer == "any" || cur_renderer == "xenos") {
+    cur_renderer = "vulkan";
   }
   label("Renderer");
   if (ImGui::BeginCombo("##renderer", cur_renderer == "webgpu" ? "WebGPU" : "Vulkan")) {
-    if (ImGui::Selectable("Vulkan", cur_renderer == "xenos") && cur_renderer != "xenos") {
-      rex::cvar::SetFlagByName("gpu_plugin", "xenos");
+    if (ImGui::Selectable("Vulkan", cur_renderer == "vulkan") && cur_renderer != "vulkan") {
+      SetSettingText("gpu.driver", "vulkan");
     }
     if (ImGui::Selectable("WebGPU", cur_renderer == "webgpu") && cur_renderer != "webgpu") {
-      rex::cvar::SetFlagByName("gpu_plugin", "webgpu");
+      SetSettingText("gpu.driver", "webgpu");
     }
     ImGui::EndCombo();
   }
@@ -424,23 +397,23 @@ void GraphicsSettingsDialog::DrawGraphicsTab(float label_width) {
   // WebGPU Adapter
   if (cur_renderer == "webgpu" || g_startup_renderer == "webgpu") {
     int cur_adapter = -1;
-    std::string adapter_str = rex::cvar::GetFlagByName("webgpu_adapter");
+    std::string adapter_str = GetSettingText("webgpu_adapter");
     if (!adapter_str.empty()) {
       try {
         cur_adapter = std::stoi(adapter_str);
       } catch (...) {}
     }
     auto adapter_label = [](int a) {
-      return a >= 0 ? fmt::format("Adapter {}", a) : std::string("Default (-1)");
+      return a >= 0 ? std::format("Adapter {}", a) : std::string("Default (-1)");
     };
     label("WebGPU Adapter");
     if (ImGui::BeginCombo("##webgpu_adapter", adapter_label(cur_adapter).c_str())) {
       if (ImGui::Selectable("Default (-1)", cur_adapter < 0)) {
-        rex::cvar::SetFlagByName("webgpu_adapter", "-1");
+        SetSettingText("webgpu_adapter", "-1");
       }
       for (int a = 0; a <= 3; ++a) {
-        if (ImGui::Selectable(fmt::format("Adapter {}", a).c_str(), cur_adapter == a)) {
-          rex::cvar::SetFlagByName("webgpu_adapter", std::to_string(a));
+        if (ImGui::Selectable(std::format("Adapter {}", a).c_str(), cur_adapter == a)) {
+          SetSettingText("webgpu_adapter", std::to_string(a));
         }
       }
       ImGui::EndCombo();
@@ -452,13 +425,13 @@ void GraphicsSettingsDialog::DrawGraphicsTab(float label_width) {
   }
 
   // Display mode
-  const bool fullscreen = GetBool("fullscreen");
+  const bool fullscreen = GetSettingBool("ui.fullscreen");
   label("Display Mode");
   if (ImGui::BeginCombo("##mode", fullscreen ? "Fullscreen" : "Windowed")) {
     for (bool fs : {false, true}) {
       if (ImGui::Selectable(fs ? "Fullscreen" : "Windowed", fs == fullscreen) && fs != fullscreen) {
-        // The SDK toggles the window from this cvar's change callback.
-        rex::cvar::SetFlagByName("fullscreen", fs ? "true" : "false");
+        // The SDK toggles the window from this setting's OnChange watcher.
+        SetSettingText("ui.fullscreen", fs ? "true" : "false");
         ApplyDisplayMode();
       }
     }
@@ -467,28 +440,28 @@ void GraphicsSettingsDialog::DrawGraphicsTab(float label_width) {
 
   // Resolution (window size, or the exclusive fullscreen mode)
   SDL_Window* window = FindGameWindow();
-  const int cur_w = REXCVAR_GET(display_width), cur_h = REXCVAR_GET(display_height);
+  const int cur_w = GetSettingInt("ui.window_width"), cur_h = GetSettingInt("ui.window_height");
   std::string desktop_label = "Desktop";
 #if !defined(__EMSCRIPTEN__)
   if (const SDL_DisplayMode* desktop = SDL_GetDesktopDisplayMode(
           window ? SDL_GetDisplayForWindow(window) : SDL_GetPrimaryDisplay())) {
-    desktop_label = fmt::format("Desktop ({}x{})", desktop->w, desktop->h);
+    desktop_label = std::format("Desktop ({}x{})", desktop->w, desktop->h);
   }
 #endif
   const std::string cur_label =
-      (cur_w > 0 && cur_h > 0) ? fmt::format("{}x{}", cur_w, cur_h) : desktop_label;
+      (cur_w > 0 && cur_h > 0) ? std::format("{}x{}", cur_w, cur_h) : desktop_label;
   label("Resolution");
   if (ImGui::BeginCombo("##resolution", cur_label.c_str())) {
     auto choose = [&](int w, int h) {
-      rex::cvar::SetFlagByName("display_width", std::to_string(w));
-      rex::cvar::SetFlagByName("display_height", std::to_string(h));
+      SetSettingText("ui.window_width", std::to_string(w));
+      SetSettingText("ui.window_height", std::to_string(h));
       ApplyDisplayMode();
     };
     if (ImGui::Selectable(desktop_label.c_str(), cur_w <= 0 || cur_h <= 0)) {
       choose(0, 0);
     }
     for (auto [w, h] : AvailableResolutions(window)) {
-      if (ImGui::Selectable(fmt::format("{}x{}", w, h).c_str(), w == cur_w && h == cur_h)) {
+      if (ImGui::Selectable(std::format("{}x{}", w, h).c_str(), w == cur_w && h == cur_h)) {
         choose(w, h);
       }
     }
@@ -498,39 +471,39 @@ void GraphicsSettingsDialog::DrawGraphicsTab(float label_width) {
 #endif
 
   // Render resolution (internal draw scale of the 1280x720 guest frame)
-  const int scale = std::clamp(GetInt("draw_resolution_scale_x"), 1, kMaxRenderScale);
+  const int scale = std::clamp(GetSettingInt("gpu.resolution_scale_x", 1), 1, kMaxRenderScale);
   auto scale_label = [](int s) {
-    return fmt::format("{}x{} ({}x)", kGuestWidth * s, kGuestHeight * s, s);
+    return std::format("{}x{} ({}x)", kGuestWidth * s, kGuestHeight * s, s);
   };
   label("Render Resolution");
   if (ImGui::BeginCombo("##render", scale_label(scale).c_str())) {
     for (int s = 1; s <= kMaxRenderScale; ++s) {
       if (ImGui::Selectable(scale_label(s).c_str(), s == scale)) {
-        rex::cvar::SetFlagByName("draw_resolution_scale_x", std::to_string(s));
-        rex::cvar::SetFlagByName("draw_resolution_scale_y", std::to_string(s));
+        SetSettingText("gpu.resolution_scale_x", std::to_string(s));
+        SetSettingText("gpu.resolution_scale_y", std::to_string(s));
       }
     }
     ImGui::EndCombo();
   }
   restart_note(!g_startup_render_scale.empty() &&
-               rex::cvar::GetFlagByName("draw_resolution_scale_x") != g_startup_render_scale);
+               GetSettingText("gpu.resolution_scale_x") != g_startup_render_scale);
 
 
-  bool fps_unlock = GetBool("fps_unlock");
+  bool fps_unlock = GetTrialsSettings().fps_unlock.Get();
   label("Unlock FPS");
   if (ImGui::Checkbox("##unlock", &fps_unlock)) {
-    rex::cvar::SetFlagByName("fps_unlock", fps_unlock ? "true" : "false");
+    SetSettingText("trials.fps_unlock", fps_unlock ? "true" : "false");
   }
   restart_note(fps_unlock != g_startup_fps_unlock);
 
   // FPS limit (real render cap)
-  const int fps = GetInt("present_fps_limit");
-  auto fps_label = [](int f) { return f > 0 ? fmt::format("{} FPS", f) : std::string("Unlimited"); };
+  const int fps = GetSettingInt("gpu.xenos.present_fps_limit");
+  auto fps_label = [](int f) { return f > 0 ? std::format("{} FPS", f) : std::string("Unlimited"); };
   label("FPS Limit");
   if (ImGui::BeginCombo("##fps", fps_label(fps).c_str())) {
     for (int f : kFpsLimits) {
       if (ImGui::Selectable(fps_label(f).c_str(), f == fps)) {
-        rex::cvar::SetFlagByName("present_fps_limit", std::to_string(f));
+        SetSettingText("gpu.xenos.present_fps_limit", std::to_string(f));
       }
     }
     ImGui::EndCombo();
@@ -547,45 +520,51 @@ void GraphicsSettingsDialog::DrawGraphicsTab(float label_width) {
   ImGui::TextUnformatted("Browser managed");
 #else
   // VSync
-  bool vsync = REXCVAR_GET(host_vsync);
+  bool vsync = GetSettingBool("gpu.vsync", true);
   label("VSync");
   if (ImGui::Checkbox("##vsync", &vsync)) {
-    rex::cvar::SetFlagByName("host_vsync", vsync ? "true" : "false");
+    SetSettingText("gpu.vsync", vsync ? "true" : "false");
   }
   restart_note(vsync != g_startup_vsync);
 #endif
 
-  bool overlay = GetBool("show_performance_overlay");
+  bool overlay = GetTrialsSettings().show_performance_overlay.Get();
   label("FPS Counter");
   if (ImGui::Checkbox("##performance_overlay", &overlay)) {
-    rex::cvar::SetFlagByName("show_performance_overlay", overlay ? "true" : "false");
-    SyncPerformanceOverlay(imgui_drawer());
+    SetSettingText("trials.show_performance_overlay", overlay ? "true" : "false");
+    SyncPerformanceOverlay(ui_);
   }
   if (ImGui::IsItemHovered()) {
     ImGui::SetTooltip("Show the FPS counter in the top-left corner (F2)");
   }
 }
 
-void GraphicsSettingsDialog::OnDraw(ImGuiIO& io) {
+bool GraphicsSettingsDialog::Draw(ImGuiIO& io) {
+  if (!open_) {
+    return false;
+  }
   FeedGamepadNavigation(io);
+  if (!open_) {
+    return false;
+  }
 
   const ImVec2 center(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
   ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
   // Sized for reading from a couch: scale with the output height.
-  const float ui_scale = imgui_drawer()->style().MenuScale(io.DisplaySize.y);
+  const float ui_scale = ui_.GetStyle().MenuScale(io.DisplaySize.y);
   ImGui::SetNextWindowSize(ImVec2(520 * ui_scale, 0), ImGuiCond_Always);
   // Taller than small screens with the key list: scroll instead.
   ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0),
                                       ImVec2(FLT_MAX, io.DisplaySize.y * 0.92f));
   // Larger text for the whole dialog, combo popups included (1.92 font stack).
   ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * ui_scale);
-  bool open = true;
-  if (!ImGui::Begin("Settings", &open,
+  bool window_open = true;
+  if (!ImGui::Begin("Settings", &window_open,
                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize |
                         ImGuiWindowFlags_NoSavedSettings)) {
     ImGui::End();
     ImGui::PopFont();
-    return;
+    return open_ && window_open;
   }
   if (ImGui::IsWindowAppearing()) {
     ImGui::SetKeyboardFocusHere();
@@ -627,13 +606,15 @@ void GraphicsSettingsDialog::OnDraw(ImGuiIO& io) {
 
   ImGui::Separator();
   if (ImGui::Button("Save")) {
-    rex::cvar::SaveConfig(config_path_);
-    saved_ = true;
-    REXLOG_INFO("Graphics settings saved to {}", config_path_.string());
+    if (auto* registry = GetSettingsRegistry()) {
+      (void)registry->Save(config_path_);
+      saved_ = true;
+      REXLOG_INFO("Graphics settings saved to {}", config_path_.string());
+    }
   }
   ImGui::SameLine();
   if (ImGui::Button("Close")) {
-    open = false;
+    window_open = false;
   }
   if (saved_) {
     ImGui::SameLine();
@@ -647,11 +628,12 @@ void GraphicsSettingsDialog::OnDraw(ImGuiIO& io) {
   // Escape closes the menu, unless it was just bound to an action.
   if (capture_binding_ < 0 && !key_bound && ImGui::IsKeyPressed(ImGuiKey_Escape, false) &&
       !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
-    open = false;
+    window_open = false;
   }
-  if (!open) {
-    Close();
+  if (!window_open) {
+    open_ = false;
   }
+  return open_;
 }
 
 }  // namespace trials_hd

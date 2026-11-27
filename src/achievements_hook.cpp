@@ -4,9 +4,12 @@
 // and displays the ReXGlue ImGui achievements overlay dialog.
 
 #include <rex/ppc/context.h>
-#include <rex/ppc/func.h>
+#include <rex/ppc/hook.h>
+#include <rex/ppc/recompiled_code.h>
 
 #include "trials_hd_app.h"
+
+using trials_hd::TrialsHdApp;
 
 extern "C" REX_FUNC(sub_82124618) {
   if (auto* app = TrialsHdApp::Instance()) {

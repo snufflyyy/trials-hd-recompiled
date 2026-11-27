@@ -18,23 +18,27 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <utility>
 #include <vector>
 
-#include <rex/logging.h>
-#include <rex/memory/utils.h>
+#include <rex/kernel/thread_state.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/kernel/types/content.h>
+#include <rex/logging/log_category.h>
+#include <rex/memory/endian.h>
 #include <rex/ppc/context.h>
-#include <rex/ppc/func.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xam/content_device.h>
-#include <rex/system/xam/content_manager.h>
-#include <rex/system/xam/user_profile.h>
+#include <rex/ppc/hook.h>
+#include <rex/ppc/recompiled_code.h>
+#include <rex/xam/content_manager.h>
+#include <rex/xam/device.h>
+#include <rex/xam/user_profile.h>
 
 REX_EXTERN(__imp__sub_825BED48);
 REX_EXTERN(__imp__sub_825BCB78);
 
 namespace {
 
-using rex::system::xam::XCONTENT_DATA;
+using rex::kernel::XCONTENT_DATA;
 
 // Fields of the custom track list object.
 constexpr uint32_t kState = 384;           // state machine step, 1 = enumerating
@@ -49,15 +53,15 @@ size_t g_delivered = 0;
 
 // What XamContentCreateEnumerator(device 0, saved games) lists, in its order: the
 // player's content, then content shared by all players.
-std::vector<rex::system::xam::XCONTENT_AGGREGATE_DATA> ListSavedGames() {
-  using rex::system::XContentType;
-  using rex::system::xam::DummyDeviceId;
-  auto* kernel = REX_KERNEL_STATE();
-  const uint64_t xuid = kernel->user_profile()->xuid();
-  auto* content = kernel->content_manager();
-  auto items = content->ListContent(uint32_t(DummyDeviceId::HDD), xuid, XContentType::kSavedGame);
+std::vector<rex::kernel::XCONTENT_AGGREGATE_DATA> ListSavedGames() {
+  using rex::kernel::XContentType;
+  using rex::xam::DummyDeviceID;
+  const uint64_t xuid = rex::xam::UserProfile().GetXUID();
+  auto& content = rex::kernel::GetCurrent().GetContentManager();
+  const u32 hdd = std::to_underlying(DummyDeviceID::kHDD);
+  auto items = content.ListContent(hdd, xuid, XContentType::kSavedGame);
   if (xuid != 0) {
-    auto common = content->ListContent(uint32_t(DummyDeviceId::HDD), 0, XContentType::kSavedGame);
+    auto common = content.ListContent(hdd, 0, XContentType::kSavedGame);
     items.insert(items.end(), common.begin(), common.end());
   }
   return items;

@@ -17,7 +17,7 @@
 #include <thread>
 #include <vector>
 
-#include <rex/ui/imgui_dialog.h>
+#include <rex/ui/ui_system.h>
 
 #include "gamepad_nav.h"
 #include "installer/game_installer.h"
@@ -29,7 +29,7 @@ namespace trials_hd {
 // Owns itself once shown: it deletes itself after the frame in which the first
 // install finished (on_installed runs first) or the player left it
 // (on_dismissed: Quit, or in game Cancel / OK).
-class InstallerDialog : public rex::ui::ImGuiDialog {
+class InstallerDialog : public rex::ui::DialogBase {
  public:
   struct Options {
     std::filesystem::path install_dir;
@@ -45,7 +45,7 @@ class InstallerDialog : public rex::ui::ImGuiDialog {
     bool in_game = false;
   };
 
-  InstallerDialog(rex::ui::ImGuiDrawer* drawer, Options options,
+  InstallerDialog(rex::ui::IUISystem& ui, Options options,
                   std::function<void(const std::filesystem::path& assets_dir)> on_installed,
                   std::function<void()> on_dismissed);
   ~InstallerDialog() override;
@@ -53,11 +53,13 @@ class InstallerDialog : public rex::ui::ImGuiDialog {
   // A file or folder to look for packages in (dropped on the window). UI thread.
   void AddPath(std::filesystem::path path);
 
- protected:
-  void OnDraw(ImGuiIO& io) override;
+  bool WantsExclusiveInput() const override { return true; }
+  bool Draw(ImGuiIO& io) override;
   void OnClose() override;
 
  private:
+  rex::ui::IUISystem& ui_;
+  bool open_ = true;
   enum class Screen { kChoose, kBrowse, kInstalling, kFailed, kDone };
 
   struct BrowseEntry {

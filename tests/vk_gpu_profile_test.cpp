@@ -1,15 +1,15 @@
 // Bookkeeping of the vulkan_gpu_profile timestamp profiler (no Vulkan device needed):
 // query slots are reused only after their submission completed, failed recordings keep
 // their slot, and intervals are charged to the right category, role and pass split.
-#include <rex/graphics/vulkan/deferred_command_buffer.h>
+#include "gpu/xenos/vulkan/deferred_command_buffer.h"
 
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <vector>
 
-using rex::graphics::vulkan::ExternalComputeRole;
-using Profiler = rex::graphics::vulkan::VulkanGpuProfiler;
+using rex::gpu::vulkan::ExternalComputeRole;
+using Profiler = rex::gpu::vulkan::VulkanGpuProfiler;
 
 #define CHECK(condition)                                                  \
   do {                                                                    \

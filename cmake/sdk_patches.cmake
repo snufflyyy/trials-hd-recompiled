@@ -45,8 +45,22 @@ function(_trialshd_sdk_forget_deleted)
     endif()
 endfunction()
 
-file(GLOB _patches "${TRIALSHD_ROOT}/patches/rexglue-sdk/*.patch")
-list(SORT _patches)
+# The SDK layout changed in v0.11. Keep the v0.10 patch intact for the web
+# port while applying only the port matching the current SDK revision.
+execute_process(COMMAND ${GIT_EXECUTABLE} rev-parse HEAD
+                WORKING_DIRECTORY ${_sdk_dir}
+                OUTPUT_VARIABLE _sdk_revision OUTPUT_STRIP_TRAILING_WHITESPACE
+                RESULT_VARIABLE _revision_result)
+if(NOT _revision_result EQUAL 0)
+    message(FATAL_ERROR "Cannot determine the ReXGlue SDK revision")
+endif()
+if(_sdk_revision STREQUAL "ebac1cf0d04bab0042a5dd6148b34ab3953e9c0d")
+    set(_patches "${TRIALSHD_ROOT}/patches/rexglue-sdk/trials-hd-v011.patch")
+elseif(_sdk_revision STREQUAL "c94f5ebdcb3c9d1a460ca48e04f9758448f8d518")
+    set(_patches "${TRIALSHD_ROOT}/patches/rexglue-sdk/trials-hd.patch")
+else()
+    message(FATAL_ERROR "No Trials SDK patch is available for revision ${_sdk_revision}")
+endif()
 foreach(_patch IN LISTS _patches)
     if(NOT CMAKE_SCRIPT_MODE_FILE)
         # A pulled patch update re-runs the configure step.

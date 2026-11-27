@@ -4,14 +4,15 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <format>
 #include <thread>
 #include <unordered_map>
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/memory/utils.h>
+#include <rex/logging/log_category.h>
+#include <rex/memory/endian.h>
 #include <rex/ppc/context.h>
-#include <rex/ppc/func.h>
+#include <rex/ppc/hook.h>
+#include <rex/ppc/recompiled_code.h>
 
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
 #include <immintrin.h>
@@ -21,12 +22,7 @@
 #include "frame_clock.h"
 #include "graphics_settings.h"
 #include "render_pose.h"
-
-REXCVAR_DEFINE_BOOL(fps_unlock, true, "Display",
-                    "Render independently of the original fixed physics tick")
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
-REXCVAR_DEFINE_BOOL(log_simulation_rate, false, "Display",
-                    "Log fixed updates and real render frames once per second");
+#include "settings.h"
 
 REX_EXTERN(__imp__sub_82664F98);
 REX_EXTERN(sub_82668BA8);
@@ -142,7 +138,7 @@ void DrawInterpolated(PPCContext& ctx, uint8_t* base, void (*draw)(PPCContext&, 
   }
   // The pose log (log_simulation_rate, a few frames per second) needs the full
   // computation.
-  const bool logging = REXCVAR_GET(log_simulation_rate) && g_pose_log_frames <= 4;
+  const bool logging = trials_hd::GetTrialsSettings().log_simulation_rate.Get() && g_pose_log_frames <= 4;
   uint32_t alpha_bits;
   std::memcpy(&alpha_bits, &alpha, sizeof(alpha_bits));
   CameraUploadCache& cache = g_camera_upload;
@@ -219,7 +215,7 @@ inline PPCFunc* LookupDirectFunction(uint8_t* base, uint32_t target) {
       return func_ptr;
     }
   }
-  return rex::runtime::ResolveIndirectFunction(target);
+  return rex::ppc::ResolveFunction(target);
 }
 
 void CallVirtual(PPCContext& ctx, uint8_t* base, uint32_t object, uint32_t slot,
@@ -415,7 +411,7 @@ inline void AccurateWaitUntil(std::chrono::steady_clock::time_point deadline) {
 // Strong override: generated code and address registration both resolve here.
 extern "C" REX_FUNC(sub_82664F98) {
   // Latch the applied startup mode, not fps_unlock's pending restart-required value.
-  g_unlocked_loop.store(rex::cvar::Query<bool>("present_fps_limit_guest_paced"));
+  g_unlocked_loop.store(trials_hd::GetSettingBool("gpu.xenos.present_fps_limit_guest_paced"));
   if (!Unlocked()) {
     __imp__sub_82664F98(ctx, base);
     return;
@@ -429,7 +425,7 @@ extern "C" REX_FUNC(sub_82664F98) {
   auto report_time = previous;
   auto next_render = previous;
   auto query_rate = []() -> double {
-    double r = std::max(rex::cvar::Query<int32_t>("present_fps_limit"), 0);
+    double r = std::max(trials_hd::GetSettingInt("gpu.xenos.present_fps_limit", 0), 0);
     const double vsync_refresh = trials_hd::VsyncRefreshRate();
     if (vsync_refresh > 0 && (r == 0 || r > vsync_refresh)) {
       r = vsync_refresh;
@@ -459,7 +455,7 @@ extern "C" REX_FUNC(sub_82664F98) {
     if (rate != last_rate) {
       next_render = std::chrono::steady_clock::now();
       last_rate = rate;
-      REXLOG_INFO("FPS unlock: rendering {}", rate > 0 ? fmt::format("at up to {:.2f} FPS", rate) : "uncapped");
+      REXLOG_INFO("FPS unlock: rendering {}", rate > 0 ? std::format("at up to {:.2f} FPS", rate) : "uncapped");
     }
     const auto wait_start = std::chrono::steady_clock::now();
     if (rate > 0 && initialized) {
@@ -475,7 +471,7 @@ extern "C" REX_FUNC(sub_82664F98) {
       if (Running(base)) TickVisuals(ctx, base);
       const auto state = rex::memory::load_and_swap<uint32_t>(base + Scene(base) + 12);
       const auto table = state ? rex::memory::load_and_swap<uint32_t>(base + state) : 0;
-      if (REXCVAR_GET(log_simulation_rate) && table && table != last_state_table) {
+      if (trials_hd::GetTrialsSettings().log_simulation_rate.Get() && table && table != last_state_table) {
         REXLOG_INFO("FPS state table {:08X}: update {:08X}, jobs {:08X}, prepare {:08X}, draw {:08X}",
                     table, rex::memory::load_and_swap<uint32_t>(base + table + 16),
                     rex::memory::load_and_swap<uint32_t>(base + table + 20),
@@ -510,7 +506,7 @@ extern "C" REX_FUNC(sub_82664F98) {
     t_present += end_start - present_start;
     if (now - report_time >= std::chrono::seconds(1)) {
       const double seconds = std::chrono::duration<double>(now - report_time).count();
-      if (REXCVAR_GET(log_simulation_rate)) {
+      if (trials_hd::GetTrialsSettings().log_simulation_rate.Get()) {
         REXLOG_INFO("fixed updates/sec: {:.1f} real renders/sec: {:.1f}",
                     ticks / seconds, renders / seconds);
         const double ms = 1000.0 / std::max<uint32_t>(renders, 1);
